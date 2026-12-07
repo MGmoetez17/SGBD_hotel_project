@@ -1,0 +1,354 @@
+============================================================
+0. ETAT DE LA BASE
+============================================================
+
+T                               N
+---------------------- ----------
+EMPLOYE                        15
+UTILISATEUR                    15
+CLIENT                         18
+CHAMBRE                        20
+EQUIPEMENT                     10
+CHAMBRE_EQUIPEMENT            110
+RESERVATION                    21
+MOUVEMENTS_RESERVATION         16
+NETTOYAGE                      22
+NOTIFICATION                   22
+
+10 rows selected. 
+
+============================================================
+1. CLIENTS : doublon et validation telephone/email
+============================================================
+1.1 Doublon (meme nom et prenom, casse differente) : erreur attendue ORA-20040
+>>> Erreur attendue : ORA-20040: Ce client existe deja (meme nom et prenom). (ben salah AHMED)
+ORA-06512: at "HOTEL.PKG_MESSAGES", line 59
+ORA-06512: at "HOTEL.TRG_CLIENT_DOUBLON", line 10
+ORA-04088: error during execution of trigger 'HOTEL.TRG_CLIENT_DOUBLON'
+
+
+PL/SQL procedure successfully completed.
+
+1.2 Email invalide : erreur attendue ORA-02290 (CK_CLIENT_EMAIL)
+>>> Erreur attendue : ORA-02290: check constraint (HOTEL.CK_CLIENT_EMAIL) violated
+
+
+PL/SQL procedure successfully completed.
+
+============================================================
+2. RESERVATIONS
+============================================================
+2.1 Reservation valide (chambre 303, 3 nuits, acompte 100) + notification
+Reservation ajoutee avec succes. (No 26, total 495)
+Notification de confirmation envoyee au client. (Mansouri <walid.mansouri@yahoo.fr> : Reservation confirmee: chambre 303 du 04/01/2027 au 07/01/2027)
+
+
+PL/SQL procedure successfully completed.
+
+
+TYPE_NOTIF            NUMRESERV DESTINATAIRE                                                                                         MESSAGE                                                                                                                                                                                                                                                                                                                                                                                                         
+-------------------- ---------- ---------------------------------------------------------------------------------------------------- ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+CONFIRMATION                 26 walid.mansouri@yahoo.fr                                                                              Reservation confirmee: chambre 303 du 04/01/2027 au 07/01/2027                                                                                                                                                                                                                                                                                                                                                  
+
+2.2 Capacite depassee (2 personnes en chambre 101) : ORA-20005
+>>> Erreur attendue : ORA-20005: Le nombre de personnes depasse la capacite de la chambre. (2 personne(s), capacite 1)
+
+
+PL/SQL procedure successfully completed.
+
+2.3 Chambre indisponible (memes dates que 2.1) : ORA-20006
+>>> Erreur attendue : ORA-20006: La chambre n'est pas disponible pour cette periode. (303 du 05/01/2027 au 06/01/2027)
+
+
+PL/SQL procedure successfully completed.
+
+2.4 Date d'arrivee passee : ORA-20003
+>>> Erreur attendue : ORA-20003: La date d'arrivee doit etre superieure ou egale a la date du jour.
+
+
+PL/SQL procedure successfully completed.
+
+2.5 Une femme de chambre ne peut pas reserver : ORA-20010
+>>> Erreur attendue : ORA-20010: Droit insuffisant pour cette operation. (sbenamor)
+
+
+PL/SQL procedure successfully completed.
+
+2.6 Modification des dates (nouvelle verification de disponibilite, nouveau total)
+Reservation modifiee avec succes. (No 26, nouveau total 825)
+
+
+PL/SQL procedure successfully completed.
+
+2.7 Un receptionniste ne peut pas annuler : ORA-20010
+>>> Erreur attendue : ORA-20010: Droit insuffisant pour cette operation. (nmejri)
+
+
+PL/SQL procedure successfully completed.
+
+2.8 Le chef annule (suppression logique)
+Reservation annulee avec succes. (No 26)
+
+
+PL/SQL procedure successfully completed.
+
+2.9 Historique des mouvements (trigger) : une MODIFICATION puis une ANNULATION
+
+TYPE_MOUVEMENT        NUMRESERV MONTANT_RESERV DATE_DEB  DATE_FIN 
+-------------------- ---------- -------------- --------- ---------
+MODIFICATION                 26            100 04-JAN-27 07-JAN-27
+ANNULATION                   26            100 04-JAN-27 09-JAN-27
+
+2.10 Transition de statut interdite ANNULEE -> CONFIRMEE : ORA-20041
+>>> Erreur attendue : ORA-20041: Transition de statut invalide: une reservation CONFIRMEE peut devenir TERMINEE ou ANNULEE uniquement. (ANNULEE -> CONFIRMEE)
+ORA-06512: at "HOTEL.PKG_MESSAGES", line 59
+ORA-06512: at "HOTEL.TRG_RESERV_STATUT_FLOW", line 3
+ORA-04088: error during execution of trigger 'HOTEL.TRG_RESERV_STATUT_FLOW'
+
+
+PL/SQL procedure successfully completed.
+
+2.11 Statut de la chambre 201 avant, apres reservation du jour, puis apres fin de sejour (trigger)
+
+NUMCHAMBRE STATUT              
+---------- --------------------
+201        DISPONIBLE          
+
+Reservation ajoutee avec succes. (No 27, total 260)
+Notification de confirmation envoyee au client. (Trabelsi <yasmine.trabelsi@outlook.com> : Reservation confirmee: chambre 201 du 05/12/2026 au 07/12/2026)
+
+
+PL/SQL procedure successfully completed.
+
+
+NUMCHAMBRE STATUT              
+---------- --------------------
+201        OCCUPEE             
+
+Reservation modifiee avec succes. (sejour termine, No 27)
+
+
+PL/SQL procedure successfully completed.
+
+
+NUMCHAMBRE STATUT              
+---------- --------------------
+201        DISPONIBLE          
+
+2.12 Recherche par chambre
+
+PL/SQL procedure successfully completed.
+
+
+
+ NUMRESERV NOMCLT                                                                                               PRENOMCLT                                          NUMCHAMBRE NBRPERSONNE DATE_ARRI DATE_DEPA STATUT               MONTANT_TOTAL MONTANT_RESERV
+---------- ---------------------------------------------------------------------------------------------------- -------------------------------------------------- ---------- ----------- --------- --------- -------------------- ------------- --------------
+        26 Mansouri                                                                                             Walid                                              303                  2 04-JAN-27 09-JAN-27 ANNULEE                        825            100
+         6 Bouazizi                                                                                             Anis                                               303                  2 08-NOV-26 10-NOV-26 TERMINEE                       330            100
+
+
+============================================================
+3. NETTOYAGE
+============================================================
+3.1 Affectation valide (chef, chambre 203, employee 9, demain matin)
+Nettoyage ajoute avec succes. (No 44, chambre 203)
+
+
+PL/SQL procedure successfully completed.
+
+3.2 Un receptionniste ne peut pas affecter : ORA-20010
+>>> Erreur attendue : ORA-20010: Droit insuffisant pour cette operation. (nmejri)
+
+
+PL/SQL procedure successfully completed.
+
+3.3 Employe inactif : ORA-20021
+>>> Erreur attendue : ORA-20021: Employe inexistant, inactif ou non femme de chambre. (12)
+
+
+PL/SQL procedure successfully completed.
+
+3.4 Maximum 5 chambres par demi-journee : 5 affectations OK puis la 6eme refusee (ORA-20022)
+Nettoyage ajoute avec succes. (No 45, chambre 101)
+Nettoyage ajoute avec succes. (No 46, chambre 102)
+Nettoyage ajoute avec succes. (No 47, chambre 103)
+Nettoyage ajoute avec succes. (No 48, chambre 104)
+Nettoyage ajoute avec succes. (No 49, chambre 105)
+>>> Erreur attendue : ORA-20022: Maximum 5 chambres par employe et par demi-journee. (employe 10, 06/12/2026 MATIN)
+ORA-06512: at "HOTEL.PKG_MESSAGES", line 59
+ORA-06512: at "HOTEL.TRG_NETTOYAGE_REGLES", line 8
+ORA-04088: error during execution of trigger 'HOTEL.TRG_NETTOYAGE_REGLES'
+
+
+PL/SQL procedure successfully completed.
+
+3.5 Deuxieme nettoyage du meme jour sans raison : ORA-20023
+>>> Erreur attendue : ORA-20023: Une observation est obligatoire pour un deuxieme nettoyage le meme jour. (chambre 203, employe 9)
+ORA-06512: at "HOTEL.PKG_MESSAGES", line 59
+ORA-06512: at "HOTEL.TRG_NETTOYAGE_REGLES", line 18
+ORA-04088: error during execution of trigger 'HOTEL.TRG_NETTOYAGE_REGLES'
+
+
+PL/SQL procedure successfully completed.
+
+3.6 Le meme avec une observation : accepte
+Nettoyage ajoute avec succes. (No 52, chambre 203)
+
+
+PL/SQL procedure successfully completed.
+
+3.7 Flux d'etats : PROGRAMMER vers TERMINER refuse (ORA-20024), puis ENCOURS, puis TERMINER
+Nettoyage ajoute avec succes. (No 53, chambre 402)
+
+
+PL/SQL procedure successfully completed.
+
+>>> Erreur attendue : ORA-20024: Changement d'etat invalide (PROGRAMMER -> ENCOURS -> TERMINER). (PROGRAMMER -> TERMINER)
+ORA-06512: at "HOTEL.PKG_MESSAGES", line 59
+ORA-06512: at "HOTEL.TRG_NETTOYAGE_MODIF", line 12
+ORA-04088: error during execution of trigger 'HOTEL.TRG_NETTOYAGE_MODIF'
+
+
+PL/SQL procedure successfully completed.
+
+Nettoyage modifie avec succes. (No 53)
+Nettoyage modifie avec succes. (No 53)
+
+
+PL/SQL procedure successfully completed.
+
+3.8 Une femme de chambre ne peut pas affecter : ORA-20010
+>>> Erreur attendue : ORA-20010: Droit insuffisant pour cette operation. (sbenamor)
+
+
+PL/SQL procedure successfully completed.
+
+3.9 Annulation logique : la ligne reste, ANNULE = O
+Nettoyage ajoute avec succes. (No 54, chambre 403)
+Nettoyage annule avec succes. (No 54)
+
+
+PL/SQL procedure successfully completed.
+
+
+IDNETTOYAGE NUMCHAMBRE ETATNET              A
+----------- ---------- -------------------- -
+         54 403        PROGRAMMER           O
+
+3.10 Suppression physique interdite : ORA-20029
+>>> Erreur attendue : ORA-20029: Suppression physique interdite: utilisez l'annulation logique. (nettoyage 54)
+ORA-06512: at "HOTEL.PKG_MESSAGES", line 59
+ORA-06512: at "HOTEL.TRG_NETTOYAGE_NO_DELETE", line 2
+ORA-04088: error during execution of trigger 'HOTEL.TRG_NETTOYAGE_NO_DELETE'
+
+
+PL/SQL procedure successfully completed.
+
+3.11 Recherche : nettoyages du jour (vue du chef), puis vue d'une femme de chambre
+
+PL/SQL procedure successfully completed.
+
+
+
+IDNETTOYAGE NUMCHAMBRE DATE_NETT DEMI_JOURN EMPLOYE                                                                                               NOMBRE_NETTOYAGES ETATNET              OBSERVATION                                                                                                                                                                                                                                                     A
+----------- ---------- --------- ---------- ----------------------------------------------------------------------------------------------------- ----------------- -------------------- --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- -
+         53 402        05-DEC-26 MATIN      Bouzid Fatma                                                                                                          1 TERMINER                                                                                                                                                                                                                                                                             N
+
+
+
+PL/SQL procedure successfully completed.
+
+
+
+IDNETTOYAGE NUMCHAMBRE DATE_NETT DEMI_JOURN EMPLOYE                                                                                               NOMBRE_NETTOYAGES ETATNET              OBSERVATION                                                                                                                                                                                                                                                     A
+----------- ---------- --------- ---------- ----------------------------------------------------------------------------------------------------- ----------------- -------------------- --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- -
+         43 201        04-DEC-26 MATIN      Ben Amor Samia                                                                                                        1 PROGRAMMER                                                                                                                                                                                                                                                                           N
+          1 101        03-DEC-26 MATIN      Ben Amor Samia                                                                                                        1 TERMINER                                                                                                                                                                                                                                                                             N
+          2 102        03-DEC-26 MATIN      Ben Amor Samia                                                                                                        1 TERMINER                                                                                                                                                                                                                                                                             N
+          3 103        03-DEC-26 MATIN      Ben Amor Samia                                                                                                        1 TERMINER                                                                                                                                                                                                                                                                             N
+         14 101        02-DEC-26 MATIN      Ben Amor Samia                                                                                                        1 TERMINER                                                                                                                                                                                                                                                                             N
+         15 102        02-DEC-26 MATIN      Ben Amor Samia                                                                                                        1 TERMINER                                                                                                                                                                                                                                                                             N
+
+
+3.12 Nombre de nettoyages effectues depuis le 01/12
+
+NB_TERMINES
+-----------
+         13
+
+3.13 Generation du planning : chaque chambre nettoyee au moins une fois (apres-demain)
+Nettoyage ajoute avec succes. (20 nettoyage(s) planifie(s) pour le 07/12/2026)
+
+
+PL/SQL procedure successfully completed.
+
+
+NETTOYAGES CHAMBRES_COUVERTES
+---------- ------------------
+        20                 20
+
+============================================================
+4. UTILISATEURS : authentification et recherche
+============================================================
+4.1 Authentification correcte
+Role : RECEPTIONNISTE
+
+
+PL/SQL procedure successfully completed.
+
+4.2 Mauvais mot de passe : ORA-20035
+>>> Erreur attendue : ORA-20035: Login ou mot de passe incorrect.
+
+
+PL/SQL procedure successfully completed.
+
+4.3 Recherche des utilisateurs par role (le mot de passe n'est jamais retourne)
+
+PL/SQL procedure successfully completed.
+
+
+
+IDUTILISATEUR LOGIN                ROLE                            IDEMPLOYE EMPLOYE                                                                                               POSTE                                              C
+------------- -------------------- ------------------------------ ---------- ----------------------------------------------------------------------------------------------------- -------------------------------------------------- -
+           11 asaidi               FEMME DE CHAMBRE                       11 Saidi Awatef                                                                                          Femme de chambre                                   O
+           14 erekik               FEMME DE CHAMBRE                       14 Rekik Emna                                                                                            Femme de chambre                                   O
+            7 fbouzid              FEMME DE CHAMBRE                        7 Bouzid Fatma                                                                                          Femme de chambre                                   O
+           15 hchebbi              FEMME DE CHAMBRE                       15 Chebbi Houda                                                                                          Femme de chambre                                   O
+            9 hdridi               FEMME DE CHAMBRE                        9 Dridi Hanen                                                                                           Femme de chambre                                   O
+            8 mzouari              FEMME DE CHAMBRE                        8 Zouari Mabrouka                                                                                       Femme de chambre                                   O
+           10 rkhelifi             FEMME DE CHAMBRE                       10 Khelifi Rim                                                                                           Femme de chambre                                   O
+           12 sayari               FEMME DE CHAMBRE                       12 Ayari Sonia                                                                                           Femme de chambre                                   O
+            6 sbenamor             FEMME DE CHAMBRE                        6 Ben Amor Samia                                                                                        Femme de chambre                                   O
+
+9 rows selected.
+
+
+============================================================
+Annulation de toutes les donnees de test des sections 1 a 4
+============================================================
+
+Rollback complete.
+
+============================================================
+5. UTILISATEURS : creation, modification, suppression (comptes Oracle reels)
+============================================================
+
+1 row inserted.
+
+
+Commit complete.
+
+Utilisateur cree avec succes. (demo_user (RECEPTIONNISTE))
+Utilisateur modifie avec succes. (demo_user)
+Utilisateur supprime avec succes. (demo_user)
+
+
+PL/SQL procedure successfully completed.
+
+
+1 row deleted.
+
+
+Commit complete.
+
+FIN DE LA DEMONSTRATION

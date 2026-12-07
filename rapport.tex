@@ -1,0 +1,1422 @@
+% ============================================================
+% Rapport SGBD -- Gestion des reservations dans un hotel
+% Compiler avec pdfLaTeX (Overleaf : menu > compilateur pdfLaTeX).
+% Captures : creer un dossier "captures" a cote de ce fichier et y deposer
+% un PNG par test, nomme comme son identifiant (S01.png, R03.png, MQ1.png...).
+% Tant qu'un fichier est absent, un cadre vide s'affiche a sa place.
+% ============================================================
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[french]{babel}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{graphicx,xcolor,booktabs,tabularx,array,listings,fancyhdr,enumitem,needspace}
+\usepackage[hidelinks]{hyperref}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+\emergencystretch=3em
+\renewcommand{\arraystretch}{1.15}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Projet SGBD --- Gestion des réservations d'un hôtel}
+\fancyhead[R]{\small 2ING INFO --- ENICarthage}
+\fancyfoot[C]{\thepage}
+
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\auteur}{Moetez [NOM]}
+
+\lstset{language=SQL,basicstyle=\ttfamily\footnotesize,breaklines=true,columns=fullflexible,
+ keepspaces=true,frame=single,framesep=3pt,rulecolor=\color{black!30},backgroundcolor=\color{black!3},
+ keywordstyle=\color{blue!60!black},commentstyle=\color{green!40!black}\itshape,
+ stringstyle=\color{red!50!black},showstringspaces=false,aboveskip=4pt,belowskip=4pt,
+ literate={é}{{\'e}}1 {è}{{\`e}}1 {à}{{\`a}}1 {ê}{{\^e}}1 {ç}{{\c c}}1 {ù}{{\`u}}1 {É}{{\'E}}1 {’}{'}1}
+
+% capture : affiche captures/ID.png s'il existe, sinon un cadre vide
+\newcommand{\capture}[1]{%
+ \IfFileExists{captures/#1.png}{\begin{center}\includegraphics[width=\linewidth,height=8.5cm,keepaspectratio]{captures/#1.png}\end{center}}%
+ {\fbox{\parbox[c][2.4cm][c]{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{\centering\textit{Capture \texttt{#1} à insérer (captures/#1.png)}}}}%
+ \par\medskip}
+
+% cas de test : identifiant, titre, connexion, resultat attendu
+\newcommand{\tcase}[4]{\Needspace{9\baselineskip}\par\medskip\noindent\textbf{#1 --- #2}\hfill{\small Connexion : \texttt{\detokenize{#3}}}\par\noindent\textit{Résultat attendu :} #4\par\smallskip}
+
+\begin{document}
+
+\begin{titlepage}
+\centering
+\vspace*{2cm}
+{\large ENICarthage --- 2ING INFO --- Année universitaire 2026-2027}\\[2cm]
+{\Huge\bfseries Projet SGBD}\\[0.6cm]
+{\LARGE Gestion des réservations dans un hôtel}\\[0.4cm]
+{\large Packages et fonctions PL/SQL, triggers, rôles et privilèges, jobs}\\[3cm]
+{\large Réalisé par : \auteur}\\[0.4cm]
+{\large Encadrant : O. Lamouchi}\\[0.4cm]
+{\large Décembre 2026}
+\vfill
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+\section{Introduction}
+Ce projet porte sur la conception et l'implémentation, sous Oracle, de la base de données d'un système de gestion des réservations d'un hôtel. Toute la logique métier est développée côté base de données, sous forme de packages PL/SQL, de triggers et de jobs planifiés : une application cliente n'aurait qu'à appeler ces objets stockés.
+
+\begin{center}
+\begin{tabular}{ll}
+\toprule
+\textbf{Cas d'utilisation} & \textbf{Statut} \\
+\midrule
+Gestion des réservations & Obligatoire \\
+Gestion du nettoyage & Obligatoire \\
+Gestion des utilisateurs et des privilèges & Option (a) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+L'interface Java, facultative, n'a pas été développée. Des maquettes d'écrans sont proposées pour chaque cas d'utilisation (section~\ref{sec:maquettes}). Chaque cas de test du rapport est accompagné de son code, du résultat attendu et de la capture de son exécution.
+
+\section{Environnement et organisation du travail}
+Le travail a été réalisé avec Oracle Database XE et Oracle SQL Developer. Un utilisateur dédié, \code{HOTEL}, est propriétaire du schéma : les tables ne sont donc pas mélangées avec celles du dictionnaire Oracle, et les droits des autres utilisateurs sont accordés depuis ce schéma. Le compte administrateur \code{SYSTEM} sert uniquement aux opérations d'administration (création de \code{HOTEL}, trigger de connexion).
+
+Tous les scripts sont numérotés pour pouvoir reconstruire la base depuis zéro :
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lL}
+\toprule
+\textbf{Script} & \textbf{Contenu} \\
+\midrule
+01, 02 & Tables parentes, puis tables enfants (clés étrangères) \\
+03 & Séquences et index \\
+04a, 04b & Jeux de données \\
+05 & Package \code{PKG_MESSAGES} \\
+06, 07 & \code{PKG_RESERVATION} et triggers des réservations et des clients \\
+08, 08b & \code{PKG_NETTOYAGE} et triggers du nettoyage \\
+09a, 09b & Rôles, \code{PKG_UTILISATEUR}, vues, droits, triggers LDD et de connexion \\
+10a, 10b & Notifications et jobs planifiés \\
+99 & Script de démonstration \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Schéma de la base de données}
+\subsection{Diagramme}
+\capture{schema}
+
+\subsection{Les tables}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lLL}
+\toprule
+\textbf{Table} & \textbf{Rôle} & \textbf{Points clés} \\
+\midrule
+\code{EMPLOYE} & Personnel de l'hôtel & Email unique, téléphone et email contrôlés, statut ACTIF ou INACTIF \\
+\code{CLIENT} & Clients, personnes physiques ou morales & Type PHYSIQUE ou MORALE, prénom facultatif pour une personne morale, email et téléphone uniques \\
+\code{CHAMBRE} & Chambres & Capacité, position par rapport à la mer, prix par nuit, statut DISPONIBLE, OCCUPEE ou MAINTENANCE \\
+\code{EQUIPEMENT}, \code{CHAMBRE_EQUIPEMENT} & Équipements et leur association aux chambres & Association plusieurs-à-plusieurs, clé primaire composée \\
+\code{RESERVATION} & Réservations & Statuts CONFIRMEE, ANNULEE, TERMINEE ; montant total et acompte \\
+\code{MOUVEMENTS_RESERVATION} & Historique des modifications et annulations & Anciennes dates et ancien acompte conservés \\
+\code{NETTOYAGE} & Nettoyages des chambres & Demi-journée, état PROGRAMMER, ENCOURS ou TERMINER, indicateur d'annulation logique \\
+\code{UTILISATEUR} & Comptes applicatifs & Login unique, mot de passe haché, rôle, un compte par employé \\
+\code{HORAIRE_TRAVAIL} & Heures de travail des réceptionnistes & Heure de début et de fin \\
+\code{NOTIFICATION} & Confirmations et rappels envoyés aux clients & Liée à la réservation et au client \\
+\code{AUDIT_LDD}, \code{AUDIT_CONNEXION} & Tables techniques d'audit & Alimentées automatiquement par des triggers \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{Corrections apportées au schéma fourni}
+\begin{itemize}[leftmargin=*]
+\item \textbf{Ordre de création} : \code{UTILISATEUR} référençait \code{EMPLOYE} avant sa création. Les tables sont maintenant créées parents d'abord.
+\item \textbf{Clients personnes morales} : le prénom n'est plus obligatoire pour une personne morale (contrainte CHECK conditionnée au type du client).
+\item \textbf{Chambre} : ajout de la capacité, de la position par rapport à la mer et d'une table d'équipements (exigences du sujet).
+\item \textbf{Nettoyage} : l'ancienne clé primaire (chambre, date) interdisait un deuxième nettoyage le même jour, pourtant autorisé par le sujet ; elle est remplacée par un identifiant. Le contrôle de l'état omettait la valeur par défaut PROGRAMMER. Ajout de la demi-journée et de l'annulation logique.
+\item \textbf{Réservation} : le statut NoShow est supprimé (le sujet ne prévoit que Confirmée, Annulée et Terminée). L'acompte ne peut pas dépasser le total.
+\item \textbf{Identifiants} : toutes les clés sont alimentées par des séquences, comme demandé par le sujet.
+\end{itemize}
+
+\subsection{Contraintes d'intégrité}
+Les règles simples sont déclarées dans la base : clés primaires et étrangères, NOT NULL, UNIQUE, CHECK. Le format du téléphone (8 chiffres, préfixe +216 facultatif) et de l'email est vérifié par des contraintes CHECK avec expressions régulières, avant toute validation d'un ajout ou d'une modification. Les règles qui comparent plusieurs tables ou dépendent de la date du jour (capacité d'une chambre, disponibilité) ne peuvent pas être des CHECK : elles sont programmées dans les packages et les triggers.
+
+\subsection{Séquences et index}
+Une séquence par table à identifiant numérique. Les index, en plus de ceux créés automatiquement pour les clés primaires et les contraintes UNIQUE, ciblent les colonnes utilisées dans les jointures, les recherches et les règles de gestion.
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lL}
+\toprule
+\textbf{Index} & \textbf{Usage} \\
+\midrule
+\code{IDX_RES_CHAMBRE_DATES} (chambre, arrivée, départ) & Contrôle de disponibilité d'une chambre \\
+\code{IDX_RES_CLIENT}, \code{IDX_RES_STATUT_ARRIV} & Recherche par client ; annulation automatique \\
+\code{IDX_NET_EMP_DATE} (employée, date, demi-journée) & Règle des 5 chambres par demi-journée \\
+\code{IDX_NET_CHAMBRE}, \code{IDX_NET_DATE} & Consultation par chambre et par date \\
+\code{IDX_CLIENT_NOM}, \code{IDX_CE_EQUIP}, \code{IDX_MOUV_RESERV}, \code{IDX_NOTIF_RESERV} & Recherches et clés étrangères \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{Données}
+Les données sont réalistes et variées : noms tunisiens, trois personnes morales, un client sans email, une chambre en maintenance, une employée inactive, des réservations dans tous les statuts. Les mots de passe ne sont stockés que sous forme de hachage.
+
+\subsection{Tests du schéma}
+Les variables de liaison (\code{VAR}) utilisées par certains tests sont déclarées en tête de la feuille SQL Developer ; le script \code{tests\_a\_capturer.sql} les contient.
+\tcase{S01}{Liste des tables du schéma}{hotel_conn}{Les 13 tables du schéma, de AUDIT\_\allowbreak{}CONNEXION à UTILISATEUR.}
+\begin{lstlisting}
+SELECT table_name FROM user_tables ORDER BY table_name;
+\end{lstlisting}
+\capture{S01}
+\tcase{S02}{Nombre de lignes par table}{hotel_conn}{Au moins 15 lignes par table (EMPLOYE comprise). Les deux tables d'audit sont alimentées automatiquement par les triggers.}
+\begin{lstlisting}
+SELECT 'EMPLOYE' t, COUNT(*) n FROM EMPLOYE UNION ALL
+SELECT 'UTILISATEUR', COUNT(*) FROM UTILISATEUR UNION ALL
+SELECT 'HORAIRE_TRAVAIL', COUNT(*) FROM HORAIRE_TRAVAIL UNION ALL
+SELECT 'CLIENT', COUNT(*) FROM CLIENT UNION ALL
+SELECT 'CHAMBRE', COUNT(*) FROM CHAMBRE UNION ALL
+SELECT 'EQUIPEMENT', COUNT(*) FROM EQUIPEMENT UNION ALL
+SELECT 'CHAMBRE_EQUIPEMENT', COUNT(*) FROM CHAMBRE_EQUIPEMENT UNION ALL
+SELECT 'RESERVATION', COUNT(*) FROM RESERVATION UNION ALL
+SELECT 'MOUVEMENTS_RESERVATION', COUNT(*) FROM MOUVEMENTS_RESERVATION UNION ALL
+SELECT 'NETTOYAGE', COUNT(*) FROM NETTOYAGE UNION ALL
+SELECT 'NOTIFICATION', COUNT(*) FROM NOTIFICATION UNION ALL
+SELECT 'AUDIT_LDD', COUNT(*) FROM AUDIT_LDD UNION ALL
+SELECT 'AUDIT_CONNEXION', COUNT(*) FROM AUDIT_CONNEXION;
+\end{lstlisting}
+\capture{S02}
+\tcase{S03}{Séquences et index}{hotel_conn}{7 séquences métier SEQ\_\allowbreak{}*, plus les séquences d'audit, et les index IDX\_\allowbreak{}* créés pour le projet.}
+\begin{lstlisting}
+SELECT sequence_name FROM user_sequences ORDER BY 1;
+SELECT index_name, table_name FROM user_indexes WHERE index_name LIKE 'IDX%' ORDER BY table_name, index_name;
+\end{lstlisting}
+\capture{S03}
+\tcase{S04}{Contraintes par table}{hotel_conn}{Pour chaque table, le nombre de clés primaires (P), clés étrangères (R), contraintes UNIQUE (U) et CHECK ou NOT NULL (C).}
+\begin{lstlisting}
+SELECT table_name, constraint_type, COUNT(*) AS nb
+FROM user_constraints
+WHERE table_name IN ('EMPLOYE','CLIENT','CHAMBRE','RESERVATION','NETTOYAGE','UTILISATEUR')
+GROUP BY table_name, constraint_type
+ORDER BY table_name, constraint_type;
+\end{lstlisting}
+\capture{S04}
+\tcase{S05}{Chambres, position par rapport à la mer et équipements}{hotel_conn}{20 chambres avec capacité, position (FACE\_\allowbreak{}MER, COTE\_\allowbreak{}MER, SANS\_\allowbreak{}VUE) et liste des équipements.}
+\begin{lstlisting}
+SELECT NumChambre, TypeChambre, CAPACITE, POSITION_MER, EQUIPEMENTS FROM V_CHAMBRE_INFO ORDER BY NumChambre;
+\end{lstlisting}
+\capture{S05}
+
+\section{Package de messages}
+Tous les messages de l'application sont centralisés dans le package \code{PKG_MESSAGES}, comme demandé. Chaque message possède un code (constante nommée). Les autres packages appellent \code{PKG_MESSAGES.erreur(code)} pour lever une erreur (\code{RAISE_APPLICATION_ERROR}, numéro $-20000$ moins le code) ou \code{PKG_MESSAGES.info(code)} pour afficher une information. Modifier un message se fait donc à un seul endroit.
+
+\subsection{Tests}
+\tcase{G01}{Message d'information}{hotel_conn}{Affichage de : Reservation ajoutee avec succes. (No 99).}
+\begin{lstlisting}
+BEGIN
+  PKG_MESSAGES.info(PKG_MESSAGES.INF_RESERV_AJOUTEE, 'No 99');
+END;
+/
+\end{lstlisting}
+\capture{G01}
+\tcase{G02}{Message d'erreur}{hotel_conn}{ORA-20005 : le nombre de personnes dépasse la capacité de la chambre.}
+\begin{lstlisting}
+BEGIN
+  PKG_MESSAGES.erreur(PKG_MESSAGES.ERR_CAPACITE_DEPASSEE, 'chambre 101');
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{G02}
+
+\section{Gestion des réservations}
+\subsection{Règles de gestion et leur mise en œuvre}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{LL}
+\toprule
+\textbf{Règle} & \textbf{Où elle est appliquée} \\
+\midrule
+Arrivée supérieure ou égale à la date du jour & \code{PKG_RESERVATION.ajouter} \\
+Au moins une nuitée & Procédure de validation et contrainte \code{CK_RES_DATES} \\
+Nombre de personnes inférieur ou égal à la capacité & Procédure de validation \\
+Acompte obligatoire, inférieur ou égal au total & Procédure de validation et contrainte \code{CK_RES_MONTANT} \\
+Disponibilité de la chambre (aucun chevauchement), revérifiée à chaque modification de dates & Fonction de disponibilité avec verrou de la ligne chambre (\code{SELECT FOR UPDATE}) \\
+Notification de confirmation & \code{notifier_confirmation}, enregistrée dans \code{NOTIFICATION} \\
+Rappel avant l'arrivée & \code{envoyer_rappels} (job quotidien), une seule fois par réservation \\
+Historique des modifications et annulations & Trigger \code{TRG_RESERV_HISTORIQUE} vers \code{MOUVEMENTS_RESERVATION} \\
+Flux de statuts CONFIRMEE vers TERMINEE ou ANNULEE & Trigger \code{TRG_RESERV_STATUT_FLOW} \\
+Statut de la chambre (OCCUPEE au début du séjour, DISPONIBLE à la fin) & Trigger \code{TRG_RESERV_STATUT_CHAMBRE} et procédure \code{MAJ_STATUT_CHAMBRES} \\
+Annulation manuelle réservée au chef & \code{annuler} et trigger \code{TRG_RESERV_ANNUL_DROIT} \\
+Annulation automatique si aucun paiement le jour d'arrivée & \code{annuler_non_payees} (job quotidien) \\
+Pas de client en double & Trigger \code{TRG_CLIENT_DOUBLON} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{Procédures et fonctions du package}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lL}
+\toprule
+\textbf{Nom} & \textbf{Rôle} \\
+\midrule
+\code{ajouter} & Crée une réservation, calcule le total, envoie la confirmation \\
+\code{modifier} & Modifie dates, nombre de personnes ou acompte (les paramètres non fournis restent inchangés) \\
+\code{annuler} & Annulation logique (changement de statut), réservée au chef \\
+\code{terminer} & Clôture le séjour \\
+\code{annuler_non_payees} & Annulation automatique des réservations sans acompte le jour d'arrivée \\
+\code{chercher} & Recherche par numéro, client, chambre et/ou dates (retourne un curseur) \\
+\code{notifier_confirmation}, \code{envoyer_rappels} & Notifications \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{Choix d'interprétation}
+\begin{itemize}[leftmargin=*]
+\item Un acompte à 0 signifie « non payé » : la réservation est alors annulée automatiquement le jour d'arrivée.
+\item Le départ d'un client et l'arrivée d'un autre le même jour sont compatibles.
+\item Une réservation ne peut plus être annulée à partir de son jour d'arrivée (condition d'annulation de l'hôtel : le client doit prévenir à l'avance).
+\end{itemize}
+
+\subsection{Tests de la gestion des clients}
+\tcase{C01}{Client en double (même nom et prénom, casse différente)}{hotel_conn}{ORA-20040 : ce client existe déjà (trigger TRG\_\allowbreak{}CLIENT\_\allowbreak{}DOUBLON).}
+\begin{lstlisting}
+BEGIN
+  INSERT INTO CLIENT VALUES (SEQ_CLIENT.NEXTVAL,'PHYSIQUE','ben salah','AHMED',NULL,NULL);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{C01}
+\tcase{C02}{Email invalide}{hotel_conn}{ORA-02290 : contrainte CK\_\allowbreak{}CLIENT\_\allowbreak{}EMAIL violée.}
+\begin{lstlisting}
+BEGIN
+  INSERT INTO CLIENT VALUES (SEQ_CLIENT.NEXTVAL,'PHYSIQUE','Test','Mail','12345678','pas-un-email');
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{C02}
+\tcase{C03}{Téléphone invalide}{hotel_conn}{ORA-02290 : contrainte CK\_\allowbreak{}CLIENT\_\allowbreak{}TEL violée.}
+\begin{lstlisting}
+BEGIN
+  INSERT INTO CLIENT VALUES (SEQ_CLIENT.NEXTVAL,'PHYSIQUE','Test','Tel','123','tel.test@mail.tn');
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{C03}
+\tcase{C04}{Prénom obligatoire pour une personne physique}{hotel_conn}{ORA-02290 : contrainte CK\_\allowbreak{}CLIENT\_\allowbreak{}PRENOM violée.}
+\begin{lstlisting}
+BEGIN
+  INSERT INTO CLIENT VALUES (SEQ_CLIENT.NEXTVAL,'PHYSIQUE','Sansprenom',NULL,'55443322','sp@mail.tn');
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{C04}
+\tcase{C05}{Email déjà utilisé par un autre client}{hotel_conn}{ORA-00001 : contrainte UQ\_\allowbreak{}CLIENT\_\allowbreak{}EMAIL violée.}
+\begin{lstlisting}
+BEGIN
+  INSERT INTO CLIENT VALUES (SEQ_CLIENT.NEXTVAL,'PHYSIQUE','Autre','Personne','55001122','ahmed.bensalah@gmail.com');
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{C05}
+\tcase{C06}{Insertions valides : personne physique et personne morale}{hotel_conn}{Deux lignes insérées ; la personne morale n'a pas de prénom.}
+\begin{lstlisting}
+INSERT INTO CLIENT VALUES (SEQ_CLIENT.NEXTVAL,'PHYSIQUE','Gharsallah','Nour','96001122','nour.g@gmail.com');
+INSERT INTO CLIENT VALUES (SEQ_CLIENT.NEXTVAL,'MORALE','Hotel Partners SARL',NULL,'71001122','contact@hotelpartners.tn');
+SELECT IdClt, TypeClt, NomClt, PrenomClt FROM CLIENT WHERE IdClt >= (SELECT MAX(IdClt) - 1 FROM CLIENT);
+\end{lstlisting}
+\capture{C06}
+
+\subsection{Tests de la gestion des réservations}
+\tcase{R01}{Réservation valide et notification de confirmation}{hotel_conn}{Réservation ajoutée (3 nuits à 165 TND, total 495), statut CONFIRMEE, une notification CONFIRMATION enregistrée.}
+\begin{lstlisting}
+BEGIN
+  PKG_RESERVATION.ajouter('lhamdi', 3, '303', 2, TRUNC(SYSDATE)+30, TRUNC(SYSDATE)+33, 100, :num);
+END;
+/
+SELECT NumReserv, NumChambre, DATE_ARRIVEE, DATE_DEPART, STATUT, MONTANT_TOTAL, MONTANT_RESERV FROM RESERVATION WHERE NumReserv = :num;
+SELECT TYPE_NOTIF, DESTINATAIRE, MESSAGE FROM NOTIFICATION WHERE NumReserv = :num;
+\end{lstlisting}
+\capture{R01}
+\tcase{R02}{Capacité de la chambre dépassée}{hotel_conn}{ORA-20005 : 2 personnes dans une chambre de capacité 1.}
+\begin{lstlisting}
+DECLARE
+  v NUMBER;
+BEGIN
+  PKG_RESERVATION.ajouter('lhamdi', 3, '101', 2, TRUNC(SYSDATE)+30, TRUNC(SYSDATE)+32, 50, v);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{R02}
+\tcase{R03}{Chambre indisponible (chevauchement)}{hotel_conn}{ORA-20006 : la chambre 103 est déjà réservée du 10 au 14 décembre.}
+\begin{lstlisting}
+DECLARE
+  v NUMBER;
+BEGIN
+  PKG_RESERVATION.ajouter('lhamdi', 3, '103', 2, DATE '2026-12-12', DATE '2026-12-13', 50, v);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{R03}
+\tcase{R04}{Date d'arrivée dans le passé}{hotel_conn}{ORA-20003.}
+\begin{lstlisting}
+DECLARE
+  v NUMBER;
+BEGIN
+  PKG_RESERVATION.ajouter('lhamdi', 3, '202', 2, TRUNC(SYSDATE)-1, TRUNC(SYSDATE)+1, 50, v);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{R04}
+\tcase{R05}{Une femme de chambre ne peut pas réserver}{hotel_conn}{ORA-20010 : droit insuffisant.}
+\begin{lstlisting}
+DECLARE
+  v NUMBER;
+BEGIN
+  PKG_RESERVATION.ajouter('sbenamor', 3, '202', 2, TRUNC(SYSDATE)+40, TRUNC(SYSDATE)+42, 50, v);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{R05}
+\tcase{R06}{Acompte supérieur au total}{hotel_conn}{ORA-20007 : acompte invalide (total 110).}
+\begin{lstlisting}
+DECLARE
+  v NUMBER;
+BEGIN
+  PKG_RESERVATION.ajouter('lhamdi', 3, '101', 1, TRUNC(SYSDATE)+30, TRUNC(SYSDATE)+31, 500, v);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{R06}
+\tcase{R07}{Client inexistant}{hotel_conn}{ORA-20002.}
+\begin{lstlisting}
+DECLARE
+  v NUMBER;
+BEGIN
+  PKG_RESERVATION.ajouter('lhamdi', 999, '101', 1, TRUNC(SYSDATE)+30, TRUNC(SYSDATE)+31, 50, v);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{R07}
+\tcase{R08}{Chambre en maintenance}{hotel_conn}{ORA-20011 : la chambre 105 est en maintenance.}
+\begin{lstlisting}
+DECLARE
+  v NUMBER;
+BEGIN
+  PKG_RESERVATION.ajouter('lhamdi', 3, '105', 2, TRUNC(SYSDATE)+30, TRUNC(SYSDATE)+31, 50, v);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{R08}
+\tcase{R09}{Chambre inexistante}{hotel_conn}{ORA-20001.}
+\begin{lstlisting}
+DECLARE
+  v NUMBER;
+BEGIN
+  PKG_RESERVATION.ajouter('lhamdi', 3, '999', 2, TRUNC(SYSDATE)+30, TRUNC(SYSDATE)+31, 50, v);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{R09}
+\tcase{R10}{Modification des dates : nouveau total}{hotel_conn}{Réservation de 2 nuits (total 380) prolongée à 5 nuits (nouveau total 950).}
+\begin{lstlisting}
+BEGIN
+  PKG_RESERVATION.ajouter('lhamdi', 4, '302', 2, TRUNC(SYSDATE)+50, TRUNC(SYSDATE)+52, 100, :num);
+  PKG_RESERVATION.modifier(:num, 'lhamdi', p_depart => TRUNC(SYSDATE)+55);
+END;
+/
+SELECT NumReserv, NumChambre, DATE_ARRIVEE, DATE_DEPART, MONTANT_TOTAL FROM RESERVATION WHERE NumReserv = :num;
+\end{lstlisting}
+\capture{R10}
+\tcase{R11}{Modification des dates : nouvelle vérification de disponibilité}{hotel_conn}{ORA-20006 : les nouvelles dates chevauchent la réservation du 10 au 14 décembre.}
+\begin{lstlisting}
+DECLARE
+  v NUMBER;
+BEGIN
+  PKG_RESERVATION.ajouter('lhamdi', 3, '103', 2, DATE '2026-12-20', DATE '2026-12-22', 100, v);
+  PKG_RESERVATION.modifier(v, 'lhamdi', p_arrivee => DATE '2026-12-12', p_depart => DATE '2026-12-13');
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{R11}
+\tcase{R12}{Modification : capacité dépassée}{hotel_conn}{ORA-20005 : 9 personnes dans la chambre 103 (capacité 2).}
+\begin{lstlisting}
+BEGIN
+  PKG_RESERVATION.modifier(15, 'lhamdi', p_nbr_personnes => 9);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{R12}
+\tcase{R13}{Un réceptionniste ne peut pas annuler}{hotel_conn}{ORA-20010 : seul le chef peut annuler.}
+\begin{lstlisting}
+BEGIN
+  PKG_RESERVATION.annuler(15, 'nmejri');
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{R13}
+\tcase{R14}{Annulation par le chef et historique des mouvements}{hotel_conn}{Statut ANNULEE (suppression logique) ; l'historique contient une MODIFICATION puis une ANNULATION avec les anciennes dates.}
+\begin{lstlisting}
+BEGIN
+  PKG_RESERVATION.ajouter('lhamdi', 5, '304', 3, TRUNC(SYSDATE)+60, TRUNC(SYSDATE)+63, 200, :num);
+  PKG_RESERVATION.modifier(:num, 'lhamdi', p_depart => TRUNC(SYSDATE)+65);
+  PKG_RESERVATION.annuler(:num, 'lhamdi');
+END;
+/
+SELECT NumReserv, STATUT FROM RESERVATION WHERE NumReserv = :num;
+SELECT TYPE_MOUVEMENT, NumReserv, MONTANT_RESERV, DATE_DEB, DATE_FIN FROM MOUVEMENTS_RESERVATION WHERE NumReserv = :num ORDER BY IdMouvement;
+\end{lstlisting}
+\capture{R14}
+\tcase{R15}{Transition de statut interdite}{hotel_conn}{ORA-20041 : ANNULEE vers CONFIRMEE refusé par le trigger TRG\_\allowbreak{}RESERV\_\allowbreak{}STATUT\_\allowbreak{}FLOW.}
+\begin{lstlisting}
+BEGIN
+  UPDATE RESERVATION SET STATUT = 'CONFIRMEE' WHERE NumReserv = 9;
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{R15}
+\tcase{R16}{Annulation impossible le jour d'arrivée}{hotel_conn}{ORA-20009 : annulation refusée car le séjour commence aujourd'hui.}
+\begin{lstlisting}
+DECLARE
+  v NUMBER;
+BEGIN
+  PKG_RESERVATION.ajouter('lhamdi', 3, '104', 2, TRUNC(SYSDATE), TRUNC(SYSDATE)+1, 50, v);
+  PKG_RESERVATION.annuler(v, 'lhamdi');
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{R16}
+\tcase{R17}{Statut de la chambre mis à jour par trigger}{hotel_conn}{Chambre 201 : DISPONIBLE avant, OCCUPEE après la réservation du jour, DISPONIBLE après la fin du séjour.}
+\begin{lstlisting}
+SELECT NumChambre, STATUT FROM CHAMBRE WHERE NumChambre = '201';
+BEGIN
+  PKG_RESERVATION.ajouter('lhamdi', 2, '201', 1, TRUNC(SYSDATE), TRUNC(SYSDATE)+2, 50, :num);
+END;
+/
+SELECT NumChambre, STATUT FROM CHAMBRE WHERE NumChambre = '201';
+BEGIN
+  PKG_RESERVATION.terminer(:num, 'lhamdi');
+END;
+/
+SELECT NumChambre, STATUT FROM CHAMBRE WHERE NumChambre = '201';
+\end{lstlisting}
+\capture{R17}
+\tcase{R18}{Recherche par client, par chambre et par dates}{hotel_conn}{Trois listes : réservations du client 1, de la chambre 103, puis celles arrivant entre le 20 et le 31 décembre.}
+\begin{lstlisting}
+EXEC :rc := PKG_RESERVATION.chercher(p_idclt => 1);
+PRINT rc
+EXEC :rc := PKG_RESERVATION.chercher(p_numchambre => '103');
+PRINT rc
+EXEC :rc := PKG_RESERVATION.chercher(p_date_debut => DATE '2026-12-20', p_date_fin => DATE '2026-12-31');
+PRINT rc
+\end{lstlisting}
+\capture{R18}
+\tcase{R19}{Annulation automatique d'une réservation non payée}{hotel_conn}{Réservation avec acompte 0 arrivant aujourd'hui : passe à ANNULEE après annuler\_\allowbreak{}non\_\allowbreak{}payees.}
+\begin{lstlisting}
+BEGIN
+  PKG_RESERVATION.ajouter('lhamdi', 3, '304', 2, TRUNC(SYSDATE), TRUNC(SYSDATE)+1, 0, :num);
+  PKG_RESERVATION.annuler_non_payees;
+END;
+/
+SELECT NumReserv, NumChambre, MONTANT_RESERV, STATUT FROM RESERVATION WHERE NumReserv = :num;
+\end{lstlisting}
+\capture{R19}
+\tcase{R20}{Rappel avant l'arrivée (sans doublon)}{hotel_conn}{Une confirmation et un seul rappel ; le deuxième appel de envoyer\_\allowbreak{}rappels n'en crée pas d'autre.}
+\begin{lstlisting}
+BEGIN
+  PKG_RESERVATION.ajouter('lhamdi', 4, '302', 2, TRUNC(SYSDATE)+1, TRUNC(SYSDATE)+3, 50, :num);
+  PKG_RESERVATION.envoyer_rappels;
+  PKG_RESERVATION.envoyer_rappels;
+END;
+/
+SELECT TYPE_NOTIF, NumReserv, MESSAGE FROM NOTIFICATION WHERE NumReserv = :num ORDER BY IdNotif;
+\end{lstlisting}
+\capture{R20}
+\tcase{R21}{Synchronisation quotidienne du statut des chambres}{hotel_conn}{Seules les chambres avec un séjour confirmé en cours sont OCCUPEE ; la chambre 105 reste en MAINTENANCE.}
+\begin{lstlisting}
+EXEC MAJ_STATUT_CHAMBRES;
+SELECT NumChambre, STATUT FROM CHAMBRE WHERE STATUT <> 'DISPONIBLE' ORDER BY 1;
+\end{lstlisting}
+\capture{R21}
+
+\section{Gestion du nettoyage}
+\subsection{Règles de gestion}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{LL}
+\toprule
+\textbf{Règle} & \textbf{Où elle est appliquée} \\
+\midrule
+Affectation par le chef (ou l'administrateur) à des femmes de chambre actives & \code{PKG_NETTOYAGE.ajouter} \\
+Maximum 5 chambres par employée et par demi-journée & Trigger \code{TRG_NETTOYAGE_REGLES} \\
+Deuxième nettoyage le même jour : observation obligatoire & Trigger \code{TRG_NETTOYAGE_REGLES} \\
+Flux d'états PROGRAMMER, ENCOURS, TERMINER dans cet ordre, le jour même & Trigger \code{TRG_NETTOYAGE_MODIF} \\
+Seuls le nombre, l'état et l'observation sont modifiables, uniquement le jour même & \code{modifier} et \code{TRG_NETTOYAGE_MODIF} \\
+Annulation logique & \code{annuler} (indicateur \code{ANNULE}) ; \code{TRG_NETTOYAGE_NO_DELETE} interdit la suppression physique \\
+Chaque chambre nettoyée au moins une fois par jour & \code{generer_planning} répartit les chambres non planifiées entre les employées les moins chargées \\
+Consultation par chambre, date, employée ; nombre de nettoyages effectués ; observations & \code{chercher} et \code{nombre_nettoyages} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Le trigger des 5 chambres est de niveau instruction (sans \code{FOR EACH ROW}) : il contrôle les groupes après l'opération, ce qui évite l'erreur de table en mutation (ORA-04091) qu'un trigger par ligne provoquerait en interrogeant sa propre table.
+
+\subsection{Tests}
+Les tests marqués « après Nxx » réutilisent une variable créée par le test Nxx, dans la même feuille.
+\tcase{N01}{Affectation valide par le chef}{hotel_conn}{Nettoyage créé à l'état PROGRAMMER, non annulé.}
+\begin{lstlisting}
+BEGIN
+  PKG_NETTOYAGE.ajouter('lhamdi', '203', 9, TRUNC(SYSDATE)+1, 'MATIN', :idn);
+END;
+/
+SELECT IdNettoyage, NumChambre, IdEmploye, DATE_NETTOYAGE, DEMI_JOURNEE, EtatNet, ANNULE FROM NETTOYAGE WHERE IdNettoyage = :idn;
+\end{lstlisting}
+\capture{N01}
+\tcase{N02}{Un réceptionniste ne peut pas affecter}{hotel_conn}{ORA-20010.}
+\begin{lstlisting}
+DECLARE
+  v NUMBER;
+BEGIN
+  PKG_NETTOYAGE.ajouter('nmejri', '204', 9, TRUNC(SYSDATE)+1, 'MATIN', v);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{N02}
+\tcase{N03}{Employée inactive}{hotel_conn}{ORA-20021.}
+\begin{lstlisting}
+DECLARE
+  v NUMBER;
+BEGIN
+  PKG_NETTOYAGE.ajouter('lhamdi', '204', 12, TRUNC(SYSDATE)+1, 'MATIN', v);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{N03}
+\tcase{N04}{Employé qui n'est pas femme de chambre}{hotel_conn}{ORA-20021 (l'employé 1 est administrateur).}
+\begin{lstlisting}
+DECLARE
+  v NUMBER;
+BEGIN
+  PKG_NETTOYAGE.ajouter('lhamdi', '204', 1, TRUNC(SYSDATE)+1, 'MATIN', v);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{N04}
+\tcase{N05}{Date de nettoyage dans le passé}{hotel_conn}{ORA-20027.}
+\begin{lstlisting}
+DECLARE
+  v NUMBER;
+BEGIN
+  PKG_NETTOYAGE.ajouter('lhamdi', '204', 9, TRUNC(SYSDATE)-1, 'MATIN', v);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{N05}
+\tcase{N06}{Demi-journée invalide}{hotel_conn}{ORA-20050.}
+\begin{lstlisting}
+DECLARE
+  v NUMBER;
+BEGIN
+  PKG_NETTOYAGE.ajouter('lhamdi', '204', 9, TRUNC(SYSDATE)+1, 'SOIR', v);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{N06}
+\tcase{N07}{Chambre inexistante}{hotel_conn}{ORA-20001.}
+\begin{lstlisting}
+DECLARE
+  v NUMBER;
+BEGIN
+  PKG_NETTOYAGE.ajouter('lhamdi', '999', 9, TRUNC(SYSDATE)+1, 'MATIN', v);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{N07}
+\tcase{N08}{Maximum 5 chambres par employée et par demi-journée}{hotel_conn}{Cinq affectations acceptées, la sixième est refusée : ORA-20022 (trigger TRG\_\allowbreak{}NETTOYAGE\_\allowbreak{}REGLES).}
+\begin{lstlisting}
+DECLARE
+  v NUMBER;
+BEGIN
+  FOR r IN (SELECT NumChambre FROM CHAMBRE WHERE NumChambre IN ('101','102','103','104','105') ORDER BY 1) LOOP
+    PKG_NETTOYAGE.ajouter('lhamdi', r.NumChambre, 10, TRUNC(SYSDATE)+3, 'MATIN', v);
+  END LOOP;
+  PKG_NETTOYAGE.ajouter('lhamdi', '201', 10, TRUNC(SYSDATE)+3, 'MATIN', v);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{N08}
+\tcase{N09}{Deuxième nettoyage le même jour sans observation}{hotel_conn}{ORA-20023 : une observation est obligatoire.}
+\begin{lstlisting}
+DECLARE
+  v NUMBER;
+BEGIN
+  PKG_NETTOYAGE.ajouter('lhamdi', '205', 8, TRUNC(SYSDATE)+8, 'MATIN', v);
+  PKG_NETTOYAGE.ajouter('lhamdi', '205', 8, TRUNC(SYSDATE)+8, 'APRES_MIDI', v);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{N09}
+\tcase{N10}{Deuxième nettoyage le même jour avec observation}{hotel_conn}{Les deux nettoyages sont acceptés ; le second porte la raison.}
+\begin{lstlisting}
+BEGIN
+  PKG_NETTOYAGE.ajouter('lhamdi', '205', 8, TRUNC(SYSDATE)+9, 'MATIN', :idn2);
+  PKG_NETTOYAGE.ajouter('lhamdi', '205', 8, TRUNC(SYSDATE)+9, 'APRES_MIDI', :idn3, 'Renversement de boisson');
+END;
+/
+SELECT IdNettoyage, NumChambre, DEMI_JOURNEE, OBSERVATION FROM NETTOYAGE WHERE IdNettoyage IN (:idn2, :idn3) ORDER BY 1;
+\end{lstlisting}
+\capture{N10}
+\tcase{N11}{Flux d'états : PROGRAMMER vers TERMINER refusé}{hotel_conn}{ORA-20024 : il faut passer par ENCOURS.}
+\begin{lstlisting}
+BEGIN
+  PKG_NETTOYAGE.ajouter('lhamdi', '401', 11, TRUNC(SYSDATE), 'MATIN', :idn);
+  PKG_NETTOYAGE.modifier(:idn, 'lhamdi', p_etat => 'TERMINER');
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{N11}
+\tcase{N12}{Flux d'états : ENCOURS puis TERMINER (après N11)}{hotel_conn}{Le nettoyage de N11 passe à ENCOURS puis à TERMINER.}
+\begin{lstlisting}
+BEGIN
+  PKG_NETTOYAGE.modifier(:idn, 'lhamdi', p_etat => 'ENCOURS');
+  PKG_NETTOYAGE.modifier(:idn, 'lhamdi', p_etat => 'TERMINER');
+END;
+/
+SELECT IdNettoyage, NumChambre, EtatNet FROM NETTOYAGE WHERE IdNettoyage = :idn;
+\end{lstlisting}
+\capture{N12}
+\tcase{N13}{Modification refusée un autre jour que le nettoyage}{hotel_conn}{ORA-20025 : le nettoyage 14 date du 2 décembre.}
+\begin{lstlisting}
+BEGIN
+  PKG_NETTOYAGE.modifier(14, 'lhamdi', p_observation => 'test');
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{N13}
+\tcase{N14}{Nombre de nettoyages supérieur à 1 sans observation}{hotel_conn}{ORA-20023.}
+\begin{lstlisting}
+BEGIN
+  PKG_NETTOYAGE.ajouter('lhamdi', '402', 11, TRUNC(SYSDATE), 'MATIN', :idn2);
+  PKG_NETTOYAGE.modifier(:idn2, 'lhamdi', p_nombre => 2);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{N14}
+\tcase{N15}{Nombre de nettoyages modifié avec observation (après N14)}{hotel_conn}{Modification acceptée : nombre 2 et observation enregistrée.}
+\begin{lstlisting}
+BEGIN
+  PKG_NETTOYAGE.modifier(:idn2, 'lhamdi', p_nombre => 2, p_observation => 'Deuxieme passage a la demande du client');
+END;
+/
+SELECT IdNettoyage, NOMBRE_NETTOYAGES, OBSERVATION FROM NETTOYAGE WHERE IdNettoyage = :idn2;
+\end{lstlisting}
+\capture{N15}
+\tcase{N16}{La femme de chambre change l'état de son nettoyage}{hotel_conn}{Son nettoyage du jour passe à ENCOURS.}
+\begin{lstlisting}
+BEGIN
+  PKG_NETTOYAGE.ajouter('lhamdi', '403', 6, TRUNC(SYSDATE), 'MATIN', :idn3);
+  PKG_NETTOYAGE.modifier(:idn3, 'sbenamor', p_etat => 'ENCOURS');
+END;
+/
+SELECT IdNettoyage, NumChambre, IdEmploye, EtatNet FROM NETTOYAGE WHERE IdNettoyage = :idn3;
+\end{lstlisting}
+\capture{N16}
+\tcase{N17}{Elle ne peut pas modifier le nettoyage d'une collègue (après N11)}{hotel_conn}{ORA-20010.}
+\begin{lstlisting}
+BEGIN
+  PKG_NETTOYAGE.modifier(:idn, 'sbenamor', p_etat => 'ENCOURS');
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{N17}
+\tcase{N18}{Elle ne peut modifier que l'état (après N16)}{hotel_conn}{ORA-20010 : changement du nombre refusé.}
+\begin{lstlisting}
+BEGIN
+  PKG_NETTOYAGE.modifier(:idn3, 'sbenamor', p_nombre => 3);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{N18}
+\tcase{N19}{Annulation logique}{hotel_conn}{La ligne reste dans la table avec ANNULE = O.}
+\begin{lstlisting}
+BEGIN
+  PKG_NETTOYAGE.ajouter('lhamdi', '404', 7, TRUNC(SYSDATE), 'MATIN', :idn4);
+  PKG_NETTOYAGE.annuler(:idn4, 'lhamdi');
+END;
+/
+SELECT IdNettoyage, NumChambre, EtatNet, ANNULE FROM NETTOYAGE WHERE IdNettoyage = :idn4;
+\end{lstlisting}
+\capture{N19}
+\tcase{N20}{Annulation d'un nettoyage déjà annulé (après N19)}{hotel_conn}{ORA-20026.}
+\begin{lstlisting}
+BEGIN
+  PKG_NETTOYAGE.annuler(:idn4, 'lhamdi');
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{N20}
+\tcase{N21}{Annulation d'un nettoyage terminé}{hotel_conn}{ORA-20024 : nettoyage déjà terminé.}
+\begin{lstlisting}
+BEGIN
+  PKG_NETTOYAGE.annuler(14, 'lhamdi');
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{N21}
+\tcase{N22}{Suppression physique interdite}{hotel_conn}{ORA-20029 (trigger TRG\_\allowbreak{}NETTOYAGE\_\allowbreak{}NO\_\allowbreak{}DELETE).}
+\begin{lstlisting}
+BEGIN
+  DELETE FROM NETTOYAGE WHERE IdNettoyage = 1;
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{N22}
+\tcase{N23}{Modification d'une colonne non modifiable}{hotel_conn}{ORA-20028 (trigger TRG\_\allowbreak{}NETTOYAGE\_\allowbreak{}MODIF).}
+\begin{lstlisting}
+BEGIN
+  UPDATE NETTOYAGE SET DEMI_JOURNEE = 'APRES_MIDI' WHERE IdNettoyage = 1;
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{N23}
+\tcase{N24}{Recherche par date, par chambre, par employée, et vue de la femme de chambre}{hotel_conn}{Quatre listes ; la dernière ne contient que les nettoyages de sbenamor.}
+\begin{lstlisting}
+EXEC :rc := PKG_NETTOYAGE.chercher(p_login => 'lhamdi', p_date_debut => TRUNC(SYSDATE), p_date_fin => TRUNC(SYSDATE));
+PRINT rc
+EXEC :rc := PKG_NETTOYAGE.chercher(p_login => 'lhamdi', p_numchambre => '101');
+PRINT rc
+EXEC :rc := PKG_NETTOYAGE.chercher(p_login => 'lhamdi', p_idemploye => 6);
+PRINT rc
+EXEC :rc := PKG_NETTOYAGE.chercher(p_login => 'sbenamor');
+PRINT rc
+\end{lstlisting}
+\capture{N24}
+\tcase{N25}{Nombre de nettoyages effectués}{hotel_conn}{Total depuis le 1er décembre, et total pour la chambre 101.}
+\begin{lstlisting}
+SELECT PKG_NETTOYAGE.nombre_nettoyages(NULL, DATE '2026-12-01', TRUNC(SYSDATE)) AS total, PKG_NETTOYAGE.nombre_nettoyages('101') AS chambre_101 FROM dual;
+\end{lstlisting}
+\capture{N25}
+\tcase{N26}{Génération du planning : chaque chambre nettoyée au moins une fois}{hotel_conn}{20 nettoyages planifiés pour 20 chambres couvertes.}
+\begin{lstlisting}
+BEGIN
+  PKG_NETTOYAGE.generer_planning('lhamdi', TRUNC(SYSDATE)+2, 'MATIN');
+END;
+/
+SELECT COUNT(*) AS nettoyages, COUNT(DISTINCT NumChambre) AS chambres_couvertes FROM NETTOYAGE WHERE DATE_NETTOYAGE = TRUNC(SYSDATE)+2 AND ANNULE = 'N';
+\end{lstlisting}
+\capture{N26}
+
+\section{Gestion des utilisateurs et des privilèges}
+\subsection{Deux niveaux d'identité}
+La table \code{UTILISATEUR} contient l'identité applicative (login, rôle, mot de passe haché avec le login comme sel). À chaque compte applicatif correspond un vrai compte Oracle portant le même nom, associé à un rôle Oracle. Le package \code{PKG_UTILISATEUR} (créer, modifier, supprimer, chercher, authentifier) maintient les deux synchronisés, par SQL dynamique protégé contre l'injection (motif strict sur le login, \code{DBMS_ASSERT}, rôle pris dans une liste fixe). Le mot de passe est contrôlé (8 à 30 caractères, une lettre et un chiffre) et n'est jamais retourné par la recherche.
+
+\subsection{Rôles et droits}
+Aucun utilisateur n'a de droit sur les tables. Les rôles Oracle reçoivent uniquement \code{EXECUTE} sur des packages et \code{SELECT} sur des vues (schémas externes). Les packages s'exécutant avec les droits de leur propriétaire, un réceptionniste peut réserver sans pouvoir modifier la table.
+
+\begin{center}\footnotesize
+\begin{tabularx}{\linewidth}{llLL}
+\toprule
+\textbf{Rôle Oracle} & \textbf{Rôle applicatif} & \textbf{Packages} & \textbf{Vues} \\
+\midrule
+\code{R_HOTEL_ADMIN} & Administrateur & \code{PKG_UTILISATEUR}, \code{PKG_NETTOYAGE} & \code{V_UTILISATEUR_ADMIN}, \code{V_EMPLOYE_COMPLET}, \code{V_CHAMBRE_INFO}, \code{V_NETTOYAGE_GESTION} \\
+\code{R_HOTEL_CHEF} & Chef réceptionniste & \code{PKG_RESERVATION}, \code{PKG_NETTOYAGE} & \code{V_RESERVATION_CHEF}, \code{V_NETTOYAGE_GESTION}, \code{V_CHAMBRE_INFO}, \code{V_EMPLOYE_PUBLIC} \\
+\code{R_HOTEL_RECEPT} & Réceptionniste & \code{PKG_RESERVATION}, \code{PKG_NETTOYAGE} (consultation) & \code{V_RESERVATION_RECEPT}, \code{V_NETTOYAGE_GESTION}, \code{V_CHAMBRE_INFO}, \code{V_EMPLOYE_PUBLIC} \\
+\code{R_HOTEL_FEMME} & Femme de chambre & \code{PKG_NETTOYAGE} (son état uniquement) & \code{V_MES_NETTOYAGES}, \code{V_CHAMBRE_INFO}, \code{V_EMPLOYE_PUBLIC} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Les vues masquent les données sensibles (salaire, téléphone, email, hachage des mots de passe). \code{V_MES_NETTOYAGES} et \code{V_RESERVATION_RECEPT} utilisent l'utilisateur connecté (\code{SYS_CONTEXT}) : la même vue renvoie des lignes différentes selon la personne.
+
+\subsection{Règles d'accès}
+\begin{itemize}[leftmargin=*]
+\item Seul le chef peut annuler une réservation manuellement : contrôle dans la procédure et dans un trigger, donc impossible à contourner par un \code{UPDATE} direct.
+\item Le réceptionniste ne crée, ne modifie et ne consulte les réservations que pendant ses heures de travail (table \code{HORAIRE_TRAVAIL}).
+\item Un utilisateur Oracle ne peut agir que sous son propre login : appeler une procédure avec le login d'un autre est refusé.
+\item La femme de chambre ne voit que ses nettoyages et ne peut changer que leur état.
+\end{itemize}
+
+\subsection{Alertes par triggers}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lL}
+\toprule
+\textbf{Événement} & \textbf{Trigger} \\
+\midrule
+LMD & Triggers des réservations, clients et nettoyages \\
+LDD & \code{TRG_AUDIT_LDD} : toute création, modification ou suppression d'objet du schéma est journalisée dans \code{AUDIT_LDD} \\
+Connexions & \code{TRG_LOGON_HOTEL} : chaque connexion d'un utilisateur de l'application est journalisée dans \code{AUDIT_CONNEXION} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{Tests de la gestion des utilisateurs}
+Les erreurs sont testées avant la création pour que l'employé de test n'ait pas encore de compte.
+\tcase{U00}{Préparation : un employé de test sans compte}{hotel_conn}{Préparation, pas de capture.}
+\begin{lstlisting}
+BEGIN
+  INSERT INTO EMPLOYE VALUES (SEQ_EMPLOYE.NEXTVAL,'Demo','Soutenance','99887766','demo.soutenance@hotelmarina.tn','Receptionniste',SYSDATE,1300,'ACTIF');
+  COMMIT;
+  SELECT IdEmploye INTO :emp FROM EMPLOYE WHERE EmailEmp = 'demo.soutenance@hotelmarina.tn';
+END;
+/
+\end{lstlisting}
+\tcase{U01}{Comptes Oracle réels des utilisateurs de l'application}{hotel_conn}{15 comptes Oracle (un par utilisateur applicatif).}
+\begin{lstlisting}
+SELECT COUNT(*) AS comptes_oracle FROM ALL_USERS WHERE USERNAME IN (SELECT UPPER(Login) FROM UTILISATEUR);
+\end{lstlisting}
+\capture{U01}
+\tcase{U02}{Création refusée à un non-administrateur}{hotel_conn}{ORA-20010.}
+\begin{lstlisting}
+BEGIN
+  PKG_UTILISATEUR.creer('nmejri', :emp, 'tcompte', 'Test2026x', 'RECEPTIONNISTE', :idu);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{U02}
+\tcase{U03}{Login invalide}{hotel_conn}{ORA-20034.}
+\begin{lstlisting}
+BEGIN
+  PKG_UTILISATEUR.creer('sgharbi', :emp, 'Compte-1', 'Test2026x', 'RECEPTIONNISTE', :idu);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{U03}
+\tcase{U04}{Mot de passe trop faible}{hotel_conn}{ORA-20033.}
+\begin{lstlisting}
+BEGIN
+  PKG_UTILISATEUR.creer('sgharbi', :emp, 'tcompte', 'abc', 'RECEPTIONNISTE', :idu);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{U04}
+\tcase{U05}{Login déjà utilisé}{hotel_conn}{ORA-20030.}
+\begin{lstlisting}
+BEGIN
+  PKG_UTILISATEUR.creer('sgharbi', :emp, 'nmejri', 'Test2026x', 'RECEPTIONNISTE', :idu);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{U05}
+\tcase{U06}{Employé possédant déjà un compte}{hotel_conn}{ORA-20036.}
+\begin{lstlisting}
+BEGIN
+  PKG_UTILISATEUR.creer('sgharbi', 1, 'nouveau', 'Test2026x', 'RECEPTIONNISTE', :idu);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{U06}
+\tcase{U07}{Rôle invalide}{hotel_conn}{ORA-20032.}
+\begin{lstlisting}
+BEGIN
+  PKG_UTILISATEUR.creer('sgharbi', :emp, 'tcompte', 'Test2026x', 'PIRATE', :idu);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{U07}
+\tcase{U08}{Employé inexistant}{hotel_conn}{ORA-20037.}
+\begin{lstlisting}
+BEGIN
+  PKG_UTILISATEUR.creer('sgharbi', 999, 'tcompte', 'Test2026x', 'RECEPTIONNISTE', :idu);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{U08}
+\tcase{U09}{Création d'un utilisateur et de son compte Oracle}{hotel_conn}{Utilisateur créé ; la colonne compte\_\allowbreak{}oracle vaut 1.}
+\begin{lstlisting}
+BEGIN
+  PKG_UTILISATEUR.creer('sgharbi', :emp, 'tcompte', 'Test2026x', 'RECEPTIONNISTE', :idu);
+END;
+/
+SELECT u.Login, u.Role, (SELECT COUNT(*) FROM ALL_USERS a WHERE a.USERNAME = UPPER(u.Login)) AS compte_oracle FROM UTILISATEUR u WHERE u.IdUtilisateur = :idu;
+\end{lstlisting}
+\capture{U09}
+\tcase{U10}{Modification du rôle et du mot de passe}{hotel_conn}{Le rôle devient CHEF RECEPTIONNISTE ; le rôle Oracle est changé en même temps.}
+\begin{lstlisting}
+BEGIN
+  PKG_UTILISATEUR.modifier('sgharbi', :idu, p_role => 'CHEF RECEPTIONNISTE', p_mdp => 'Nouveau2026');
+END;
+/
+SELECT Login, Role FROM UTILISATEUR WHERE IdUtilisateur = :idu;
+\end{lstlisting}
+\capture{U10}
+\tcase{U11}{Authentification correcte}{hotel_conn}{Role : CHEF RECEPTIONNISTE.}
+\begin{lstlisting}
+BEGIN
+  DBMS_OUTPUT.PUT_LINE('Role : ' || PKG_UTILISATEUR.authentifier('tcompte', 'Nouveau2026'));
+END;
+/
+\end{lstlisting}
+\capture{U11}
+\tcase{U12}{Authentification avec l'ancien mot de passe}{hotel_conn}{ORA-20035 : login ou mot de passe incorrect.}
+\begin{lstlisting}
+BEGIN
+  DBMS_OUTPUT.PUT_LINE('Role : ' || PKG_UTILISATEUR.authentifier('tcompte', 'Test2026x'));
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{U12}
+\tcase{U13}{Recherche par rôle et par login}{hotel_conn}{Les femmes de chambre (9 lignes), puis le compte tcompte ; le mot de passe n'est jamais affiché.}
+\begin{lstlisting}
+EXEC :rc := PKG_UTILISATEUR.chercher('sgharbi', p_role => 'FEMME DE CHAMBRE');
+PRINT rc
+EXEC :rc := PKG_UTILISATEUR.chercher('sgharbi', p_login => 'tcompte');
+PRINT rc
+\end{lstlisting}
+\capture{U13}
+\tcase{U14}{Un administrateur ne peut pas supprimer son propre compte}{hotel_conn}{ORA-20038.}
+\begin{lstlisting}
+BEGIN
+  PKG_UTILISATEUR.supprimer('sgharbi', 1);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{U14}
+\tcase{U15}{Suppression de l'utilisateur et de son compte Oracle}{hotel_conn}{Utilisateur supprimé ; plus aucune ligne pour tcompte.}
+\begin{lstlisting}
+BEGIN
+  PKG_UTILISATEUR.supprimer('sgharbi', :idu);
+END;
+/
+SELECT COUNT(*) AS lignes_tcompte FROM UTILISATEUR WHERE Login = 'tcompte';
+\end{lstlisting}
+\capture{U15}
+\tcase{U16}{Nettoyage : suppression de l'employé de test}{hotel_conn}{Préparation, pas de capture.}
+\begin{lstlisting}
+DELETE FROM EMPLOYE WHERE EmailEmp = 'demo.soutenance@hotelmarina.tn';
+COMMIT;
+\end{lstlisting}
+
+\subsection{Tests des privilèges}
+Ces tests utilisent plusieurs connexions SQL Developer (\code{recept_nmejri}, \code{chef_lhamdi}, \code{femme_sbenamor}) ; la connexion de chaque test est indiquée à droite de son titre. Les tests marqués « préparation » n'ont pas de capture.
+\tcase{P00}{Préparation : horaires élargis pour nmejri}{hotel_conn}{Préparation, pas de capture.}
+\begin{lstlisting}
+UPDATE HORAIRE_TRAVAIL SET HEURE_DEBUT = 0, HEURE_FIN = 24 WHERE IdEmploye = 3;
+COMMIT;
+\end{lstlisting}
+\tcase{P01}{Rôles de la session du réceptionniste}{recept_nmejri}{Utilisateur NMEJRI, rôles CONNECT et R\_\allowbreak{}HOTEL\_\allowbreak{}RECEPT.}
+\begin{lstlisting}
+SELECT USER FROM dual;
+SELECT * FROM SESSION_ROLES;
+\end{lstlisting}
+\capture{P01}
+\tcase{P02}{Aucun accès direct aux tables}{recept_nmejri}{Trois erreurs ORA-00942 : table ou vue inexistante.}
+\begin{lstlisting}
+SELECT COUNT(*) FROM RESERVATION;
+DELETE FROM CLIENT;
+SELECT * FROM EMPLOYE;
+\end{lstlisting}
+\capture{P02}
+\tcase{P03}{Les vues autorisées fonctionnent}{recept_nmejri}{Chambres et équipements, employés sans salaire, réservations non annulées.}
+\begin{lstlisting}
+SELECT NumChambre, TypeChambre, CAPACITE, EQUIPEMENTS FROM V_CHAMBRE_INFO WHERE NumChambre IN ('103','301');
+SELECT * FROM V_EMPLOYE_PUBLIC;
+SELECT COUNT(*) AS reservations_visibles FROM V_RESERVATION_RECEPT;
+\end{lstlisting}
+\capture{P03}
+\tcase{P04}{Le salaire est masqué}{recept_nmejri}{ORA-00904 : la colonne SALAIRE n'existe pas dans la vue.}
+\begin{lstlisting}
+SELECT SALAIRE FROM V_EMPLOYE_PUBLIC;
+\end{lstlisting}
+\capture{P04}
+\tcase{P05}{Le réceptionniste réserve sous son propre login}{recept_nmejri}{Réservation ajoutée avec succès.}
+\begin{lstlisting}
+DECLARE
+  v NUMBER;
+BEGIN
+  PKG_RESERVATION.ajouter('nmejri', 3, '203', 2, TRUNC(SYSDATE)+10, TRUNC(SYSDATE)+12, 50, v);
+END;
+/
+\end{lstlisting}
+\capture{P05}
+\tcase{P06}{Il ne peut pas agir sous le login d'un autre}{recept_nmejri}{ORA-20010 : identité non conforme.}
+\begin{lstlisting}
+DECLARE
+  v NUMBER;
+BEGIN
+  PKG_RESERVATION.ajouter('lhamdi', 3, '203', 2, TRUNC(SYSDATE)+20, TRUNC(SYSDATE)+22, 50, v);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{P06}
+\tcase{P07}{Il ne peut pas annuler une réservation}{recept_nmejri}{ORA-20010.}
+\begin{lstlisting}
+BEGIN
+  PKG_RESERVATION.annuler(15, 'nmejri');
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{P07}
+\tcase{P08}{Il n'a pas accès au package des utilisateurs}{recept_nmejri}{PLS-00201 : l'identifiant PKG\_\allowbreak{}UTILISATEUR doit être déclaré.}
+\begin{lstlisting}
+BEGIN
+  PKG_UTILISATEUR.supprimer('nmejri', 5);
+END;
+/
+\end{lstlisting}
+\capture{P08}
+\tcase{P09}{Préparation : nmejri hors de ses heures de travail}{hotel_conn}{Préparation, pas de capture.}
+\begin{lstlisting}
+UPDATE HORAIRE_TRAVAIL
+SET HEURE_DEBUT = CASE WHEN TO_NUMBER(TO_CHAR(SYSDATE,'HH24')) >= 12 THEN 0  ELSE 12 END,
+    HEURE_FIN   = CASE WHEN TO_NUMBER(TO_CHAR(SYSDATE,'HH24')) >= 12 THEN 12 ELSE 24 END
+WHERE IdEmploye = 3;
+COMMIT;
+\end{lstlisting}
+\tcase{P10}{Opérations refusées hors des heures de travail}{recept_nmejri}{ORA-20051 pour la réservation et pour la recherche ; 0 ligne visible dans la vue.}
+\begin{lstlisting}
+DECLARE
+  v NUMBER;
+BEGIN
+  PKG_RESERVATION.ajouter('nmejri', 3, '203', 2, TRUNC(SYSDATE)+10, TRUNC(SYSDATE)+12, 50, v);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+SELECT COUNT(*) AS reservations_visibles FROM V_RESERVATION_RECEPT;
+DECLARE
+  c SYS_REFCURSOR;
+BEGIN
+  c := PKG_RESERVATION.chercher(p_idclt => 1);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{P10}
+\tcase{P11}{Préparation : horaires restaurés et réservation non payée du jour}{hotel_conn}{Préparation, pas de capture.}
+\begin{lstlisting}
+UPDATE HORAIRE_TRAVAIL SET HEURE_DEBUT = 7, HEURE_FIN = 15 WHERE IdEmploye = 3;
+INSERT INTO RESERVATION VALUES (SEQ_RESERVATION.NEXTVAL, 2, '202', 2, TRUNC(SYSDATE), TRUNC(SYSDATE)+1, SYSDATE, 'CONFIRMEE', 220, 0);
+COMMIT;
+\end{lstlisting}
+\tcase{P12}{Le trigger bloque l'annulation par un réceptionniste}{recept_nmejri}{ORA-20052 : seul le chef peut annuler (même via le traitement automatique).}
+\begin{lstlisting}
+BEGIN
+  PKG_RESERVATION.annuler_non_payees;
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{P12}
+\tcase{P13}{Le chef lance l'annulation automatique}{chef_lhamdi}{La réservation non payée du jour passe à ANNULEE.}
+\begin{lstlisting}
+BEGIN
+  PKG_RESERVATION.annuler_non_payees;
+END;
+/
+SELECT NumReserv, NumChambre, STATUT FROM V_RESERVATION_CHEF WHERE STATUT = 'ANNULEE' ORDER BY NumReserv DESC;
+COMMIT;
+\end{lstlisting}
+\capture{P13}
+\tcase{P14}{Le chef n'a pas accès au package des utilisateurs}{chef_lhamdi}{PLS-00201.}
+\begin{lstlisting}
+BEGIN
+  PKG_UTILISATEUR.supprimer('lhamdi', 5);
+END;
+/
+\end{lstlisting}
+\capture{P14}
+\tcase{P14p}{Préparation : un nettoyage du jour pour sbenamor}{hotel_conn}{Préparation, pas de capture.}
+\begin{lstlisting}
+DECLARE
+  v NUMBER;
+BEGIN
+  PKG_NETTOYAGE.ajouter('lhamdi', '403', 6, TRUNC(SYSDATE), 'MATIN', v);
+  COMMIT;
+END;
+/
+\end{lstlisting}
+\tcase{P15}{La femme de chambre ne voit que ses nettoyages}{femme_sbenamor}{Uniquement les nettoyages de l'employée 6 (Ben Amor Samia).}
+\begin{lstlisting}
+SELECT * FROM V_MES_NETTOYAGES ORDER BY DATE_NETTOYAGE DESC;
+\end{lstlisting}
+\capture{P15}
+\tcase{P16}{Elle change l'état de son nettoyage du jour}{femme_sbenamor}{PROGRAMMER vers ENCOURS accepté.}
+\begin{lstlisting}
+DECLARE
+  v NUMBER;
+BEGIN
+  SELECT MAX(IdNettoyage) INTO v FROM V_MES_NETTOYAGES WHERE DATE_NETTOYAGE = TRUNC(SYSDATE) AND EtatNet = 'PROGRAMMER';
+  PKG_NETTOYAGE.modifier(v, 'sbenamor', p_etat => 'ENCOURS');
+END;
+/
+SELECT IdNettoyage, NumChambre, EtatNet FROM V_MES_NETTOYAGES WHERE DATE_NETTOYAGE = TRUNC(SYSDATE);
+\end{lstlisting}
+\capture{P16}
+\tcase{P17}{Elle ne peut pas affecter de nettoyage}{femme_sbenamor}{ORA-20010.}
+\begin{lstlisting}
+DECLARE
+  v NUMBER;
+BEGIN
+  PKG_NETTOYAGE.ajouter('sbenamor', '204', 6, TRUNC(SYSDATE)+1, 'MATIN', v);
+  DBMS_OUTPUT.PUT_LINE('>>> INATTENDU : aucune erreur');
+EXCEPTION
+  WHEN OTHERS THEN DBMS_OUTPUT.PUT_LINE('>>> Erreur attendue : ' || SQLERRM);
+END;
+/
+\end{lstlisting}
+\capture{P17}
+\tcase{P18}{Elle n'a pas accès aux réservations}{femme_sbenamor}{PLS-00201 : PKG\_\allowbreak{}RESERVATION inaccessible.}
+\begin{lstlisting}
+BEGIN
+  PKG_RESERVATION.annuler(16, 'sbenamor');
+END;
+/
+\end{lstlisting}
+\capture{P18}
+\tcase{P19}{Journal des opérations LDD}{hotel_conn}{Les lignes CREATE et DROP de la table TEST\_\allowbreak{}LDD apparaissent dans AUDIT\_\allowbreak{}LDD.}
+\begin{lstlisting}
+CREATE TABLE TEST_LDD (x NUMBER);
+DROP TABLE TEST_LDD PURGE;
+SELECT DATE_EVT, UTILISATEUR, EVENEMENT, TYPE_OBJET, NOM_OBJET FROM AUDIT_LDD ORDER BY IdAudit DESC;
+\end{lstlisting}
+\capture{P19}
+\tcase{P20}{Journal des connexions}{hotel_conn}{Une ligne par connexion d'un utilisateur de l'application (nmejri, lhamdi, sbenamor).}
+\begin{lstlisting}
+SELECT DATE_CONN, UTILISATEUR, ADRESSE FROM AUDIT_CONNEXION ORDER BY IdConn DESC;
+\end{lstlisting}
+\capture{P20}
+
+\section{Jobs planifiés et notifications}
+Les triggers réagissent aux modifications de données, pas à l'écoulement du temps. Trois jobs \code{DBMS_SCHEDULER} couvrent les règles liées au calendrier :
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{llL}
+\toprule
+\textbf{Job} & \textbf{Horaire} & \textbf{Action} \\
+\midrule
+\code{JOB_MAJ_STATUT_CHAMBRES} & Chaque jour à 00h05 & Synchronise le statut des chambres avec les séjours en cours \\
+\code{JOB_ANNULER_NON_PAYEES} & Chaque jour à 18h00 & Annule les réservations dont l'acompte n'est pas payé le jour d'arrivée \\
+\code{JOB_RAPPELS} & Chaque jour à 09h00 & Enregistre un rappel la veille de l'arrivée (jamais en double) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Les notifications sont enregistrées dans la table \code{NOTIFICATION}. L'envoi réel par email ou SMS nécessiterait un serveur de messagerie, absent d'Oracle XE ; cette table serait lue par une passerelle d'envoi.
+
+\subsection{Tests}
+\tcase{J01}{Liste des jobs planifiés}{hotel_conn}{Trois jobs actifs avec leur prochaine exécution.}
+\begin{lstlisting}
+SELECT job_name, enabled, TO_CHAR(next_run_date, 'DD/MM/YYYY HH24:MI') AS prochaine_execution FROM user_scheduler_jobs ORDER BY job_name;
+\end{lstlisting}
+\capture{J01}
+\tcase{J02}{Job des rappels, exécuté deux fois}{hotel_conn}{Premier passage : un rappel enregistré ; deuxième passage : toujours un seul rappel.}
+\begin{lstlisting}
+BEGIN
+  PKG_RESERVATION.ajouter('lhamdi', 4, '305', 2, TRUNC(SYSDATE)+1, TRUNC(SYSDATE)+2, 50, :num);
+  DBMS_SCHEDULER.RUN_JOB('JOB_RAPPELS', TRUE);
+END;
+/
+SELECT TYPE_NOTIF, NumReserv, MESSAGE FROM NOTIFICATION WHERE NumReserv = :num ORDER BY IdNotif;
+BEGIN
+  DBMS_SCHEDULER.RUN_JOB('JOB_RAPPELS', TRUE);
+END;
+/
+SELECT COUNT(*) AS nb_rappels FROM NOTIFICATION WHERE NumReserv = :num AND TYPE_NOTIF = 'RAPPEL';
+\end{lstlisting}
+\capture{J02}
+\tcase{J03}{Exécution des deux autres jobs}{hotel_conn}{Les deux jobs se terminent sans erreur.}
+\begin{lstlisting}
+BEGIN
+  DBMS_SCHEDULER.RUN_JOB('JOB_MAJ_STATUT_CHAMBRES', TRUE);
+  DBMS_SCHEDULER.RUN_JOB('JOB_ANNULER_NON_PAYEES', TRUE);
+END;
+/
+\end{lstlisting}
+\capture{J03}
+\tcase{J04}{Historique d'exécution des jobs}{hotel_conn}{Les exécutions ont le statut SUCCEEDED.}
+\begin{lstlisting}
+SELECT job_name, status, TO_CHAR(log_date, 'DD/MM/YYYY HH24:MI:SS') AS heure FROM user_scheduler_job_run_details ORDER BY log_date DESC;
+\end{lstlisting}
+\capture{J04}
+\tcase{J05}{Notifications enregistrées}{hotel_conn}{Nombre de confirmations et de rappels.}
+\begin{lstlisting}
+SELECT TYPE_NOTIF, COUNT(*) AS nb FROM NOTIFICATION GROUP BY TYPE_NOTIF;
+\end{lstlisting}
+\capture{J05}
+
+\section{Maquettes}\label{sec:maquettes}
+Une maquette est proposée pour chaque cas d'utilisation. Chaque bouton est relié à la procédure stockée qu'il appellerait.
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lLL}
+\toprule
+\textbf{Écran} & \textbf{Boutons} & \textbf{Procédures appelées} \\
+\midrule
+1. Connexion & Se connecter & \code{PKG_UTILISATEUR.authentifier} \\
+2. Nouvelle réservation & Enregistrer & \code{PKG_RESERVATION.ajouter} \\
+3. Gestion des réservations & Rechercher, Modifier, Annuler, Terminer & \code{chercher}, \code{modifier}, \code{annuler}, \code{terminer} \\
+4. Planning de nettoyage & Affecter, Générer, Modifier, Annuler & \code{PKG_NETTOYAGE.ajouter}, \code{generer_planning}, \code{modifier}, \code{annuler} \\
+5. Mes nettoyages & Démarrer, Terminer & \code{PKG_NETTOYAGE.modifier} \\
+6. Gestion des utilisateurs & Créer, Modifier, Supprimer, Rechercher & \code{PKG_UTILISATEUR.creer}, \code{modifier}, \code{supprimer}, \code{chercher} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{Écran 1 --- Connexion}\par\capture{MQ1}
+\textbf{Écran 2 --- Nouvelle réservation}\par\capture{MQ2}
+\textbf{Écran 3 --- Gestion des réservations}\par\capture{MQ3}
+\textbf{Écran 4 --- Planning de nettoyage}\par\capture{MQ4}
+\textbf{Écran 5 --- Mes nettoyages}\par\capture{MQ5}
+\textbf{Écran 6 --- Gestion des utilisateurs}\par\capture{MQ6}
+
+\section{Limites et améliorations}
+\begin{itemize}[leftmargin=*]
+\item Les notifications sont simulées (table \code{NOTIFICATION}) ; un vrai envoi demanderait un serveur d'email ou de SMS.
+\item Les droits \code{EXECUTE} sont accordés au niveau du package : ce sont les contrôles d'identité et de rôle dans le code qui restreignent chaque procédure.
+\item Les heures de travail sont comparées à l'horloge du serveur de base de données.
+\item Le hachage MD5 a été retenu car \code{DBMS_CRYPTO} n'est pas disponible sur l'instance utilisée ; en production, on utiliserait SHA-256 ou mieux, avec un sel aléatoire.
+\item Les 15 comptes de démonstration partagent un mot de passe initial ; un système réel imposerait son changement à la première connexion.
+\item Le contrôle de doublon des clients se base sur le nom et le prénom ; un vrai système utiliserait aussi un numéro de pièce d'identité.
+\end{itemize}
+
+\section{Conclusion}
+La base de données couvre les trois cas d'utilisation demandés, avec des règles de gestion appliquées au bon niveau : contraintes déclaratives pour les règles simples, packages pour les cas d'utilisation, triggers pour les règles qui doivent résister à tout contournement, jobs pour le calendrier, rôles, vues et droits pour la sécurité. Les cas de test ci-dessus, avec leurs captures, démontrent chaque règle et chaque erreur attendue.
+
+\appendix
+\section{Annexes}
+\begin{itemize}[leftmargin=*]
+\item \textbf{Annexe A} : code des scripts numérotés (01 à 99), ou lien vers le dépôt GitHub : [à compléter].
+\item \textbf{Annexe B} : sortie complète du script de démonstration.
+\end{itemize}
+
+\end{document}
